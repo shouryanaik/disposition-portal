@@ -1,34 +1,37 @@
-import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
+import { useState, useMemo, useCallback, useRef, useEffect, Fragment } from 'react';
 import {
-  useReactTable,
-  getCoreRowModel,
-  getSortedRowModel,
-  getFilteredRowModel,
-  flexRender,
-  createColumnHelper,
+  useReactTable, getCoreRowModel, getSortedRowModel, getFilteredRowModel, flexRender,
 } from '@tanstack/react-table';
-import { TICKET_TYPES } from '../data/dispositions';
+import {
+  getLinkedFields, getScopedSuggestions, getFieldConfig,
+  ANSWER_TYPE_LABELS, genRowUid, SINGLE_SELECT_TYPES,
+} from '../data/dispositions';
 
-const CATEGORIES = ['IER', 'DER', 'NER'];
-
-const columnHelper = createColumnHelper();
-
-const DEFAULT_SIZES = {
-  rowNum: 48, select: 36, ticketType: 100, reason: 220, subReason: 300,
-  cat: 90, desc: 300, actions: 44,
+const CAT_STYLES = {
+  IER: 'text-[#18794e] bg-[#ddf3e4]',
+  DER: 'text-[#ad7700] bg-[#fff0c0]',
+  NER: 'text-[#cd2b31] bg-[#ffe5e5]',
 };
+
+function CatChip({ value }) {
+  if (!value) return <span className="text-[#d0d0d5]">&mdash;</span>;
+  const cls = CAT_STYLES[value] || 'bg-[#f0f0f3] text-[#8b8d98]';
+  return <span className={`cat-chip ${cls}`}>{value}</span>;
+}
+
+// ─── Column Filter ──────────────────────────────────────────────────────────
 
 function ColumnFilter({ column, table }) {
   const value = column.getFilterValue() ?? '';
   const allRows = table.getPreFilteredRowModel().rows;
 
   const options = useMemo(() => {
-    const vals = new Set();
-    allRows.forEach(row => {
+    const set = new Set();
+    for (const row of allRows) {
       const v = row.getValue(column.id);
-      if (v != null && v !== '') vals.add(String(v));
-    });
-    return [...vals].sort();
+      if (v) set.add(v);
+    }
+    return [...set].sort();
   }, [allRows, column.id]);
 
   return (
@@ -39,325 +42,352 @@ function ColumnFilter({ column, table }) {
       onClick={e => e.stopPropagation()}
     >
       <option value="">All</option>
-      {options.map(opt => <option key={opt} value={opt}>{opt}</option>)}
+      {options.map(o => <option key={o} value={o}>{o}</option>)}
     </select>
   );
 }
 
-function EditableCell({ getValue, row, column, table, cell }) {
-  const initialValue = getValue();
-  const [editing, setEditing] = useState(false);
-  const [value, setValue] = useState(initialValue);
-  const inputRef = useRef(null);
-  const meta = table.options.meta;
+// ─── Inline Issue Banner ────────────────────────────────────────────────────
 
-  useEffect(() => { setValue(initialValue); }, [initialValue]);
-  useEffect(() => { if (editing && inputRef.current) { inputRef.current.focus(); inputRef.current.select?.(); } }, [editing]);
-
-  useEffect(() => {
-    if (editing) meta?.setEditingCellId?.(cell.id);
-    else if (meta?.editingCellId === cell.id) meta?.setEditingCellId?.(null);
-  }, [editing]);
-
-  const isRowFocused = meta?.focusedRowUid === row.original.uid;
-
-  if (!meta?.isEditable) {
-    return <div className={`cell-pad ${isRowFocused ? '' : 'truncate'}`} title={initialValue || ''}>{initialValue || <span className="text-[#d0d0d5]">&mdash;</span>}</div>;
-  }
-
-  if (!editing) {
-    return (
-      <div className={`cell-pad cursor-text ${isRowFocused ? '' : 'truncate'}`} title={initialValue || ''} onClick={() => setEditing(true)}>
-        {initialValue || <span className="text-[#d0d0d5]">&mdash;</span>}
+function InlineIssue({ issues, onDismiss }) {
+  const isBlock = issues.some(i => i.type === 'block');
+  return (
+    <div className={`flex items-start gap-2.5 px-4 py-2.5 ${isBlock ? 'bg-[#fff5f5]' : 'bg-[#fffbe5]'} fade-in`}>
+      <div className={`shrink-0 mt-0.5 ${isBlock ? 'text-[#e5484d]' : 'text-[#e5a000]'}`}>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+          {isBlock
+            ? <><circle cx="12" cy="12" r="10" /><line x1="15" y1="9" x2="9" y2="15" /><line x1="9" y1="9" x2="15" y2="15" /></>
+            : <><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" /><line x1="12" y1="9" x2="12" y2="13" /><line x1="12" y1="17" x2="12.01" y2="17" /></>
+          }
+        </svg>
       </div>
-    );
-  }
-
-  const onBlur = () => {
-    setEditing(false);
-    if (value !== initialValue) meta.updateCell(row.original.uid, column.id, value);
-  };
-
-  const onKeyDown = (e) => {
-    if (e.key === 'Enter') { e.preventDefault(); onBlur(); }
-    if (e.key === 'Escape') { setValue(initialValue); setEditing(false); }
-  };
-
-  if (column.id === 'ticketType') {
-    return <select ref={inputRef} className="cell-edit-select" value={value} onChange={e => setValue(e.target.value)} onBlur={onBlur}>{TICKET_TYPES.map(t => <option key={t} value={t}>{t}</option>)}</select>;
-  }
-
-  if (column.id === 'cat') {
-    return <select ref={inputRef} className="cell-edit-select" value={value || ''} onChange={e => setValue(e.target.value)} onBlur={onBlur}><option value="">—</option>{CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}</select>;
-  }
-
-  if (column.id === 'desc') {
-    const autoGrow = (el) => { if (el) { el.style.height = 'auto'; el.style.height = el.scrollHeight + 'px'; } };
-    return <textarea ref={(el) => { inputRef.current = el; autoGrow(el); }} className="cell-edit-input resize-none" rows={1} value={value} onChange={e => { setValue(e.target.value); autoGrow(e.target); }} onBlur={onBlur} onKeyDown={e => { if (e.key === 'Escape') { setValue(initialValue); setEditing(false); } }} />;
-  }
-
-  return <input ref={inputRef} className="cell-edit-input" type="text" value={value} onChange={e => setValue(e.target.value)} onBlur={onBlur} onKeyDown={onKeyDown} />;
-}
-
-
-function SelectCell({ row, table }) {
-  const meta = table.options.meta;
-  return (
-    <div className="cell-pad justify-center">
-      <input
-        type="checkbox"
-        checked={meta.selected.has(row.original.uid)}
-        onChange={(e) => meta.toggleSelect(row.original.uid, e.target.checked)}
-        className="w-3.5 h-3.5 rounded-[3px] border-[#d0d0d5] text-[#5b5bd6] focus:ring-[#5b5bd6] focus:ring-offset-0 cursor-pointer"
-      />
-    </div>
-  );
-}
-
-function SelectHeader({ table }) {
-  const meta = table.options.meta;
-  const allRows = table.getRowModel().rows;
-  const allSelected = allRows.length > 0 && allRows.every(r => meta.selected.has(r.original.uid));
-
-  return (
-    <input
-      type="checkbox"
-      checked={allSelected}
-      onChange={(e) => meta.selectAll(allRows.map(r => r.original.uid), e.target.checked)}
-      className="w-3.5 h-3.5 rounded-[3px] border-[#d0d0d5] text-[#5b5bd6] focus:ring-[#5b5bd6] focus:ring-offset-0 cursor-pointer"
-    />
-  );
-}
-
-function InlineIssue({ issue, row, onDismiss }) {
-  const isBlock = issue.type === 'block';
-  return (
-    <div className={`flex items-center gap-2.5 px-4 py-2 ${isBlock ? 'bg-[#fff5f5]' : 'bg-[#fffbe5]'} fade-in`}>
-      <span className={`shrink-0 text-[11px] font-semibold px-1.5 py-0.5 rounded ${isBlock ? 'bg-[#e5484d] text-white' : 'bg-[#e5a000] text-white'}`}>
-        {isBlock ? 'BLOCK' : 'WARN'}
-      </span>
-      <span className={`text-[12px] ${isBlock ? 'text-[#cd2b31]' : 'text-[#ad7700]'}`}>
-        {issue.msg}
-      </span>
-      <button onClick={(e) => { e.stopPropagation(); onDismiss(); }} className="ml-auto shrink-0 w-5 h-5 flex items-center justify-center rounded hover:bg-black/5 text-[#8b8d98] transition-colors">
-        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      <div className="flex-1 min-w-0">
+        {issues.map((issue, i) => (
+          <div key={i} className={`text-[12px] leading-relaxed ${isBlock ? 'text-[#cd2b31]' : 'text-[#946800]'}`}>
+            {issue.msg}
+          </div>
+        ))}
+      </div>
+      <button onClick={onDismiss} className="shrink-0 text-[#8b8d98] hover:text-[#1c2024] mt-0.5">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
       </button>
     </div>
   );
 }
 
-export default function DispositionTable({
-  rows, isEditable, rowIssues, selected, globalSearch,
-  onUpdateCell, onToggleSelect, onSelectAll, onRemoveRow, onAddRow,
-}) {
-  const [sorting, setSorting] = useState([]);
-  const [columnFilters, setColumnFilters] = useState([]);
-  const [columnSizing, setColumnSizing] = useState({});
-  const [editingCellId, setEditingCellId] = useState(null);
-  const [focusedRowUid, setFocusedRowUid] = useState(null);
-  const containerRef = useRef(null);
-  const tableRef = useRef(null);
-  const initializedRef = useRef(false);
+// ─── Autocomplete Cell ───────────────────────────────────────────────────────
 
-  const columns = useMemo(() => {
-    const cols = [];
+function AutocompleteCell({ value, suggestions, fixedOptions, isEditable, onChange }) {
+  const [open, setOpen] = useState(false);
+  const [local, setLocal] = useState(value || '');
+  const [highlight, setHighlight] = useState(-1);
+  const inputRef = useRef(null);
+  const wrapRef = useRef(null);
 
-    cols.push(
-      columnHelper.display({
-        id: 'rowNum', size: DEFAULT_SIZES.rowNum, minSize: 40, maxSize: 56,
-        enableResizing: false, enableSorting: false, enableColumnFilter: false,
-        header: () => <span className="text-[10px]">#</span>,
-        cell: ({ row, table: t }) => {
-          const idx = t.getSortedRowModel().rows.indexOf(row);
-          const issue = rowIssues[row.original.uid];
-          return (
-            <div className="cell-pad row-num justify-center gap-1">
-              {issue && (
-                <span className={`w-[6px] h-[6px] rounded-full shrink-0 ${issue.type === 'block' ? 'bg-[#e5484d]' : 'bg-[#e5a000]'}`} />
-              )}
-              {idx + 1}
-            </div>
-          );
-        },
-      })
-    );
-
-    if (isEditable) {
-      cols.push(
-        columnHelper.display({
-          id: 'select', size: DEFAULT_SIZES.select, minSize: 36, maxSize: 36,
-          enableResizing: false, enableSorting: false, enableColumnFilter: false,
-          header: (props) => <SelectHeader {...props} />,
-          cell: (props) => <SelectCell {...props} />,
-        })
-      );
-    }
-
-    cols.push(
-      columnHelper.accessor('ticketType', {
-        header: 'Type', size: DEFAULT_SIZES.ticketType, minSize: 80,
-        cell: EditableCell, filterFn: 'equalsString',
-      }),
-      columnHelper.accessor('reason', {
-        header: 'Reason', size: DEFAULT_SIZES.reason, minSize: 120,
-        cell: EditableCell, filterFn: 'equalsString',
-      }),
-      columnHelper.accessor('subReason', {
-        header: 'Sub Reason', size: DEFAULT_SIZES.subReason, minSize: 150,
-        cell: EditableCell, filterFn: 'equalsString',
-      }),
-      columnHelper.accessor('cat', {
-        header: 'Cat', size: DEFAULT_SIZES.cat, minSize: 70,
-        cell: EditableCell,
-        filterFn: (row, columnId, filterValue) => (row.getValue(columnId) || '') === filterValue,
-      }),
-      columnHelper.accessor('desc', {
-        header: 'Description', size: DEFAULT_SIZES.desc, minSize: 150,
-        cell: EditableCell, enableColumnFilter: false,
-      }),
-    );
-
-    if (isEditable) {
-      cols.push(
-        columnHelper.display({
-          id: 'actions', size: DEFAULT_SIZES.actions, minSize: 44, maxSize: 44,
-          enableResizing: false, enableSorting: false,
-          cell: ({ row }) => (
-            <div className="cell-pad justify-center">
-              <button
-                onClick={() => onRemoveRow(row.original.uid)}
-                className="w-5 h-5 flex items-center justify-center text-[#b0b0b8] hover:text-[#e5484d] hover:bg-[#ffe5e5] rounded transition-colors"
-                title="Remove"
-              >
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-              </button>
-            </div>
-          ),
-        })
-      );
-    }
-
-    return cols;
-  }, [isEditable, rowIssues, onRemoveRow]);
+  useEffect(() => { setLocal(value || ''); }, [value]);
 
   useEffect(() => {
-    if (initializedRef.current || !containerRef.current) return;
-    const cw = containerRef.current.offsetWidth;
-    if (cw <= 0) return;
-    const activeColIds = columns.map(c => c.id ?? c.accessorKey);
-    const defaultTotal = activeColIds.reduce((sum, id) => sum + (DEFAULT_SIZES[id] ?? 150), 0);
-    const scale = cw / defaultTotal;
-    const sizing = {};
-    for (const id of activeColIds) sizing[id] = Math.round((DEFAULT_SIZES[id] ?? 150) * scale);
-    setColumnSizing(sizing);
-    initializedRef.current = true;
-  }, [columns]);
+    if (!open) return;
+    const handler = (e) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target)) { commit(); }
+    };
+    document.addEventListener('mousedown', handler);
+    return () => document.removeEventListener('mousedown', handler);
+  }, [open, local]);
 
-  const handleColumnSizingChange = useCallback((updater) => {
-    setColumnSizing(prev => {
-      const next = typeof updater === 'function' ? updater(prev) : updater;
-      const t = tableRef.current;
-      if (!t) return next;
-      const resizingId = t.getState().columnSizingInfo.isResizingColumn;
-      if (!resizingId) return next;
-      const cols = t.getVisibleLeafColumns();
-      const idx = cols.findIndex(c => c.id === resizingId);
-      if (idx < 0 || idx >= cols.length - 1) return next;
-      const neighbor = cols[idx + 1];
-      if (!neighbor.getCanResize()) return next;
-      const oldSize = prev[resizingId] ?? cols[idx].columnDef.size ?? 150;
-      const newSize = next[resizingId] ?? oldSize;
-      const delta = newSize - oldSize;
-      const neighborOldSize = prev[neighbor.id] ?? neighbor.columnDef.size ?? 150;
-      const neighborMin = neighbor.columnDef.minSize ?? 60;
-      let neighborNewSize = neighborOldSize - delta;
-      if (neighborNewSize < neighborMin) {
-        neighborNewSize = neighborMin;
-        next[resizingId] = oldSize + (neighborOldSize - neighborNewSize);
-      }
-      const resizingMin = cols[idx].columnDef.minSize ?? 60;
-      if ((next[resizingId] ?? newSize) < resizingMin) {
-        next[resizingId] = resizingMin;
-        neighborNewSize = neighborOldSize;
-      }
-      return { ...next, [neighbor.id]: neighborNewSize };
-    });
-  }, []);
+  const filtered = useMemo(() => {
+    const opts = fixedOptions || suggestions || [];
+    if (!local) return opts;
+    const q = local.toLowerCase();
+    return opts.filter(o => o.toLowerCase().includes(q));
+  }, [suggestions, fixedOptions, local]);
 
-  const globalFilterFn = useCallback((row, _columnId, filterValue) => {
-    if (!filterValue) return true;
-    const q = filterValue.toLowerCase();
-    return ['ticketType', 'reason', 'subReason', 'cat', 'desc'].some(f => {
-      const val = row.original[f];
-      return val && String(val).toLowerCase().includes(q);
-    });
-  }, []);
+  const commit = useCallback(() => {
+    setOpen(false);
+    setHighlight(-1);
+    if (fixedOptions && local && !fixedOptions.includes(local)) {
+      setLocal(value || '');
+      return;
+    }
+    if (local !== (value || '')) onChange(local);
+  }, [local, value, fixedOptions, onChange]);
 
-  const table = useReactTable({
-    data: rows,
-    columns,
-    state: { sorting, columnFilters, columnSizing, globalFilter: globalSearch || '' },
-    onSortingChange: setSorting,
-    onColumnFiltersChange: setColumnFilters,
-    onColumnSizingChange: handleColumnSizingChange,
-    globalFilterFn,
-    getCoreRowModel: getCoreRowModel(),
-    getSortedRowModel: getSortedRowModel(),
-    getFilteredRowModel: getFilteredRowModel(),
-    columnResizeMode: 'onChange',
-    enableColumnResizing: true,
-    meta: { isEditable, selected, editingCellId, setEditingCellId, focusedRowUid, updateCell: onUpdateCell, toggleSelect: onToggleSelect, selectAll: onSelectAll },
-  });
-  tableRef.current = table;
+  if (fixedOptions && !isEditable) {
+    return <div className="cell-pad truncate">{value || <span className="text-[#d0d0d5]">&mdash;</span>}</div>;
+  }
 
-  if (rows.length === 0) {
+  if (!isEditable) {
+    return <div className="cell-pad truncate" title={value || ''}>{value || <span className="text-[#d0d0d5]">&mdash;</span>}</div>;
+  }
+
+  if (fixedOptions) {
     return (
-      <div ref={containerRef} className="flex-1 bg-white border-t border-[#e8e8ec]">
-        <div className="py-16 text-center">
-          <div className="text-[#d0d0d5] mb-2">
-            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className="mx-auto"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></svg>
-          </div>
-          <div className="text-[13px] text-[#60646c] font-medium">No dispositions</div>
-          <div className="text-[12px] text-[#8b8d98] mt-0.5">Add rows to start building this version</div>
+      <select className="cell-edit-select w-full" value={value || ''} onChange={e => onChange(e.target.value)}>
+        <option value="">—</option>
+        {fixedOptions.map(o => <option key={o} value={o}>{o}</option>)}
+      </select>
+    );
+  }
+
+  const handleKeyDown = (e) => {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault(); setOpen(true); setHighlight(h => Math.min(h + 1, filtered.length - 1));
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault(); setHighlight(h => Math.max(h - 1, 0));
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (open && highlight >= 0 && filtered[highlight]) {
+        setLocal(filtered[highlight]); onChange(filtered[highlight]); setOpen(false); setHighlight(-1);
+      } else { commit(); }
+    } else if (e.key === 'Escape') {
+      setLocal(value || ''); setOpen(false); setHighlight(-1); inputRef.current?.blur();
+    } else if (e.key === 'Tab') { commit(); }
+  };
+
+  return (
+    <div className="relative" ref={wrapRef}>
+      <input
+        ref={inputRef} type="text" value={local}
+        onChange={e => { setLocal(e.target.value); setOpen(true); setHighlight(-1); }}
+        onFocus={() => setOpen(true)}
+        onBlur={() => { setTimeout(() => { if (!wrapRef.current?.contains(document.activeElement)) commit(); }, 120); }}
+        onKeyDown={handleKeyDown}
+        className="cell-edit-input w-full" placeholder="Type or select..."
+      />
+      {open && filtered.length > 0 && (
+        <div className="absolute left-0 top-full mt-px w-full max-h-[200px] overflow-auto bg-white border border-[#e8e8ec] rounded-lg shadow-lg shadow-black/8 z-20 py-0.5">
+          {filtered.map((opt, i) => (
+            <div
+              key={opt}
+              onMouseDown={e => { e.preventDefault(); setLocal(opt); onChange(opt); setOpen(false); }}
+              className={`px-2.5 py-1.5 text-[12px] cursor-pointer transition-colors ${i === highlight ? 'bg-[#eef2ff] text-[#5b5bd6]' : 'text-[#1c2024] hover:bg-[#f8f8fa]'}`}
+            >{opt}</div>
+          ))}
         </div>
-        {isEditable && (
-          <div className="border-t border-[#e8e8ec] px-3 py-1.5">
-            <button onClick={onAddRow} className="flex items-center gap-1.5 text-[12px] text-[#8b8d98] hover:text-[#5b5bd6] transition-colors py-1">
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-              Insert row
-            </button>
-          </div>
-        )}
+      )}
+    </div>
+  );
+}
+
+// ─── Metadata Cells ─────────────────────────────────────────────────────────
+
+function MetadataSelectCell({ value, options, isEditable, onChange }) {
+  const isMissing = !value;
+  if (!isEditable) {
+    return <div className={`cell-pad ${isMissing ? 'bg-[#fff5f5]' : ''}`}><CatChip value={value} /></div>;
+  }
+  return (
+    <div className={isMissing ? 'bg-[#fff5f5]' : ''}>
+      <select className="cell-edit-select w-full" value={value || ''} onChange={e => onChange(e.target.value)}>
+        <option value="">&mdash;</option>
+        {options.map(o => <option key={o} value={o}>{o}</option>)}
+      </select>
+    </div>
+  );
+}
+
+function MetadataTextCell({ value, isEditable, onChange, label }) {
+  const [local, setLocal] = useState(value || '');
+  const [editing, setEditing] = useState(false);
+  const isMissing = !value;
+
+  useEffect(() => { setLocal(value || ''); }, [value]);
+  const commit = () => { setEditing(false); if (local !== (value || '')) onChange(local); };
+
+  if (!isEditable) {
+    return (
+      <div className={`cell-pad truncate ${isMissing ? 'bg-[#fff5f5]' : ''}`} title={value || ''}>
+        {value || <span className="text-[#d0d0d5]">&mdash;</span>}
       </div>
     );
   }
 
+  if (!editing) {
+    return (
+      <div className={`cell-pad cursor-text truncate ${isMissing ? 'bg-[#fff5f5]' : ''}`} title={value || ''}
+        onClick={() => { setLocal(value || ''); setEditing(true); }}>
+        {value || <span className="text-[#d0d0d5]">&mdash;</span>}
+      </div>
+    );
+  }
+
+  return (
+    <input className="cell-edit-input w-full" type="text" autoFocus value={local}
+      onChange={e => setLocal(e.target.value)} onBlur={commit}
+      onKeyDown={e => { if (e.key === 'Enter') commit(); if (e.key === 'Escape') { setLocal(value || ''); setEditing(false); } }}
+      placeholder={label}
+    />
+  );
+}
+
+// ─── Main Table ──────────────────────────────────────────────────────────────
+
+export default function DispositionTable({
+  fields, rows, groupConfig, isEditable, globalSearch, issues,
+  chainFieldUids, chainRoot, showMetadata = true,
+  onUpdateCell, onUpdateMetadata, onAddRow, onRemoveRow,
+}) {
+  const [sorting, setSorting] = useState([]);
+  const [columnFilters, setColumnFilters] = useState([]);
+  const [focusedRowUid, setFocusedRowUid] = useState(null);
+
+  const allLinked = useMemo(() => getLinkedFields(fields), [fields]);
+  const linked = useMemo(() => {
+    let result = allLinked;
+    if (chainFieldUids) {
+      const uidSet = new Set(chainFieldUids);
+      result = result.filter(f => uidSet.has(f.uid));
+    }
+    return result.filter(f => SINGLE_SELECT_TYPES.includes(f.type));
+  }, [allLinked, chainFieldUids]);
+
+  const metadataFields = showMetadata ? (groupConfig?.metadataFields || []) : [];
+  const linkedFieldUids = useMemo(() => linked.map(f => f.uid), [linked]);
+
+  const scopedIssues = useMemo(() => {
+    if (!issues || !chainRoot) return issues || [];
+    return issues.filter(issue => {
+      if (issue.scope === 'metadata') return showMetadata;
+      if (issue.chainRoot) return issue.chainRoot === chainRoot;
+      return true;
+    });
+  }, [issues, chainRoot, showMetadata]);
+
+  const issuesByRow = useMemo(() => {
+    const map = new Map();
+    for (const issue of scopedIssues) {
+      if (!issue.rowUid) continue;
+      if (!map.has(issue.rowUid)) map.set(issue.rowUid, []);
+      map.get(issue.rowUid).push(issue);
+    }
+    return map;
+  }, [scopedIssues]);
+
+  const tableData = useMemo(() => rows.map(row => ({
+    ...row, _issues: issuesByRow.get(row.uid) || [],
+  })), [rows, issuesByRow]);
+
+  const columns = useMemo(() => {
+    const cols = [];
+
+    cols.push({
+      id: '_num', size: 44, minSize: 44, maxSize: 44, enableSorting: false, enableColumnFilter: false,
+      header: '#',
+      cell: ({ row }) => <div className="row-num">{row.index + 1}</div>,
+    });
+
+    for (const field of linked) {
+      const cfg = getFieldConfig(field, groupConfig);
+      cols.push({
+        id: field.uid,
+        accessorFn: (row) => row.cells[field.uid] || '',
+        header: field.label,
+        size: 180, minSize: 100,
+        meta: { fieldUid: field.uid, fixedOptions: cfg?.fixedOptions || null },
+        cell: function LinkedCell({ row, column }) {
+          const fieldUid = column.columnDef.meta.fieldUid;
+          const fixedOpts = column.columnDef.meta.fixedOptions;
+          const parentValues = {};
+          for (const lf of linked) {
+            if (lf.uid === fieldUid) break;
+            parentValues[lf.uid] = row.original.cells[lf.uid] || '';
+          }
+          const suggestions = fixedOpts ? null : getScopedSuggestions(rows, fields, fieldUid, parentValues, linked);
+          return (
+            <AutocompleteCell
+              value={row.original.cells[fieldUid] || ''}
+              suggestions={suggestions} fixedOptions={fixedOpts}
+              isEditable={isEditable}
+              onChange={val => onUpdateCell(row.original.uid, fieldUid, val)}
+            />
+          );
+        },
+      });
+    }
+
+    for (const mf of metadataFields) {
+      cols.push({
+        id: 'meta_' + mf.key,
+        accessorFn: (row) => row.metadata?.[mf.key] || '',
+        header: mf.label,
+        size: mf.type === 'select' ? 110 : 240,
+        minSize: mf.type === 'select' ? 80 : 120,
+        meta: { metaKey: mf.key },
+        enableColumnFilter: mf.type === 'select',
+        cell: function MetaCell({ row }) {
+          const val = row.original.metadata?.[mf.key] || '';
+          if (mf.type === 'select') {
+            return <MetadataSelectCell value={val} options={mf.options || []} isEditable={isEditable} onChange={v => onUpdateMetadata(row.original.uid, mf.key, v)} />;
+          }
+          return <MetadataTextCell value={val} isEditable={isEditable} onChange={v => onUpdateMetadata(row.original.uid, mf.key, v)} label={mf.label} />;
+        },
+      });
+    }
+
+    if (isEditable) {
+      cols.push({
+        id: '_actions', size: 40, minSize: 40, maxSize: 40, enableSorting: false, enableColumnFilter: false,
+        header: '',
+        cell: ({ row }) => (
+          <div className="flex items-center justify-center h-full">
+            <button onClick={(e) => { e.stopPropagation(); onRemoveRow(row.original.uid); }}
+              className="w-5 h-5 inline-flex items-center justify-center text-[#c0c0c8] hover:text-[#e5484d] hover:bg-[#ffe5e5] rounded transition-colors" title="Remove row">
+              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
+            </button>
+          </div>
+        ),
+      });
+    }
+
+    return cols;
+  }, [linked, metadataFields, isEditable, fields, rows, groupConfig, onUpdateCell, onUpdateMetadata, onRemoveRow]);
+
+  const globalFilterFn = useCallback((row, _colId, filterValue) => {
+    if (!filterValue) return true;
+    const q = filterValue.toLowerCase();
+    for (const uid of linkedFieldUids) {
+      if ((row.original.cells[uid] || '').toLowerCase().includes(q)) return true;
+    }
+    for (const mf of metadataFields) {
+      if ((row.original.metadata?.[mf.key] || '').toLowerCase().includes(q)) return true;
+    }
+    return false;
+  }, [linkedFieldUids, metadataFields]);
+
+  const table = useReactTable({
+    data: tableData, columns,
+    state: { sorting, columnFilters, globalFilter: globalSearch || '' },
+    onSortingChange: setSorting,
+    onColumnFiltersChange: setColumnFilters,
+    globalFilterFn,
+    getCoreRowModel: getCoreRowModel(),
+    getSortedRowModel: getSortedRowModel(),
+    getFilteredRowModel: getFilteredRowModel(),
+  });
+
   const visibleRows = table.getRowModel().rows;
 
   return (
-    <div ref={containerRef} className="flex-1 flex flex-col bg-white border-t border-[#e8e8ec] overflow-hidden">
+    <div className="flex-1 flex flex-col bg-white overflow-hidden">
       <div className="table-scroll overflow-auto flex-1">
-        <table className="disposition-table" style={{ width: '100%', minWidth: table.getCenterTotalSize(), tableLayout: 'fixed' }}>
+        <table className="disposition-table" style={{ width: '100%', tableLayout: 'fixed' }}>
           <colgroup>
-            {table.getVisibleLeafColumns().map(col => <col key={col.id} style={{ width: col.getSize() }} />)}
+            {table.getVisibleLeafColumns().map(col => (
+              <col key={col.id} style={{ width: col.getSize() }} />
+            ))}
           </colgroup>
           <thead>
             {table.getHeaderGroups().map(hg => (
               <tr key={hg.id}>
                 {hg.headers.map(header => (
-                  <th key={header.id} className={header.column.getCanSort() ? 'sortable' : ''} onClick={header.column.getToggleSortingHandler()}>
+                  <th key={header.id}
+                    className={header.column.getCanSort() ? 'sortable' : ''}
+                    onClick={header.column.getToggleSortingHandler()}>
                     <div className="flex items-center gap-1">
                       {flexRender(header.column.columnDef.header, header.getContext())}
                       {{ asc: ' ↑', desc: ' ↓' }[header.column.getIsSorted()] ?? ''}
                     </div>
                     {header.column.getCanFilter() && <ColumnFilter column={header.column} table={table} />}
-                    {header.column.getCanResize() && (
-                      <div
-                        onMouseDown={header.getResizeHandler()}
-                        onTouchStart={header.getResizeHandler()}
-                        className={`resizer ${header.column.getIsResizing() ? 'isResizing' : ''}`}
-                      />
-                    )}
                   </th>
                 ))}
               </tr>
@@ -365,50 +395,47 @@ export default function DispositionTable({
           </thead>
           <tbody>
             {visibleRows.map(row => {
-              const issue = rowIssues[row.original.uid];
-              const isSel = selected.has(row.original.uid);
+              const rowIssues = row.original._issues || [];
+              const hasBlock = rowIssues.some(i => i.type === 'block');
+              const hasWarn = rowIssues.some(i => i.type === 'warn');
+              const hasIssues = rowIssues.length > 0;
               const isFocused = focusedRowUid === row.original.uid;
               const colCount = row.getVisibleCells().length;
               return (
-                <React.Fragment key={row.id}>
+                <Fragment key={row.id}>
                   <tr
-                    onClick={() => setFocusedRowUid(isFocused ? null : row.original.uid)}
-                    className={`cursor-pointer ${issue?.type === 'block' ? 'row-block' : issue?.type === 'warn' ? 'row-warn' : ''} ${isSel ? 'selected' : ''} ${isFocused ? 'row-focused' : ''}`}
+                    onClick={hasIssues ? () => setFocusedRowUid(isFocused ? null : row.original.uid) : undefined}
+                    className={`${hasBlock ? 'row-block' : hasWarn ? 'row-warn' : ''} ${isFocused ? 'row-focused' : ''} ${hasIssues ? 'cursor-pointer' : ''}`}
                   >
-                    {row.getVisibleCells().map(cell => {
-                      const isEditing = editingCellId === cell.id;
-                      return (
-                        <td key={cell.id} className={isEditing ? 'cell-editing' : ''} onClick={isEditing ? (e) => e.stopPropagation() : undefined}>
-                          {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                        </td>
-                      );
-                    })}
+                    {row.getVisibleCells().map(cell => (
+                      <td key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</td>
+                    ))}
                   </tr>
-                  {isFocused && issue && (
+                  {isFocused && hasIssues && (
                     <tr className="issue-row">
                       <td colSpan={colCount} className="!p-0 !border-r-0 !overflow-visible">
-                        <InlineIssue issue={issue} row={row.original} onDismiss={() => setFocusedRowUid(null)} />
+                        <InlineIssue issues={rowIssues} onDismiss={() => setFocusedRowUid(null)} />
                       </td>
                     </tr>
                   )}
-                </React.Fragment>
+                </Fragment>
               );
             })}
           </tbody>
         </table>
       </div>
-      {/* Footer */}
-      <div className="border-t border-[#e8e8ec] px-3 py-1.5 flex items-center justify-between shrink-0 bg-white">
+
+      {/* Footer with Add Row */}
+      <div className="border-t border-[#e8e8ec] px-3 py-2 flex items-center justify-between shrink-0 bg-[#fafafa]">
         {isEditable ? (
-          <button onClick={onAddRow} className="flex items-center gap-1.5 text-[12px] text-[#8b8d98] hover:text-[#5b5bd6] transition-colors py-0.5">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-            Insert row
+          <button onClick={onAddRow} className="flex items-center gap-2 px-3 py-1.5 text-[12px] font-medium text-[#5b5bd6] bg-[#eef2ff] hover:bg-[#dde4ff] rounded-md transition-colors">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
+            Add row
           </button>
-        ) : (
-          <span />
-        )}
+        ) : <div />}
         <span className="text-[11px] text-[#8b8d98] tabular">
-          {visibleRows.length} rows{visibleRows.length < rows.length ? ` (filtered from ${rows.length})` : ''}
+          {visibleRows.length} row{visibleRows.length !== 1 ? 's' : ''}
+          {visibleRows.length < rows.length ? ` (filtered from ${rows.length})` : ''}
         </span>
       </div>
     </div>

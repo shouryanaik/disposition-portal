@@ -55,6 +55,10 @@ export default function VersionBanner({ version, mode, hasDraft, onAction }) {
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M19 21H5a2 2 0 01-2-2V5a2 2 0 012-2h11l5 5v11a2 2 0 01-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
               Save
             </Btn>
+            <Btn onClick={() => onAction('compareActive')} ghost>
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M16 3h5v5"/><path d="M21 3l-7 7"/><path d="M8 21H3v-5"/><path d="M3 21l7-7"/></svg>
+              Compare
+            </Btn>
             <Btn onClick={() => onAction('publish')} success>Publish</Btn>
             <Sep />
             <Btn onClick={() => onAction('discard')} danger>Discard</Btn>

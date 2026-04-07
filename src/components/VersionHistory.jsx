@@ -41,8 +41,11 @@ export default function VersionHistory({ open, versions, onSelect, onClose }) {
             return (
               <div
                 key={v.id}
+                role="button"
+                tabIndex={0}
                 onClick={() => { onSelect(v.id); onClose(); }}
-                className={`px-3.5 py-3 rounded-lg border ${s.border} cursor-pointer transition-colors hover:bg-[#f8f8fa]`}
+                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(v.id); onClose(); } }}
+                className={`px-3.5 py-3 rounded-lg border ${s.border} cursor-pointer transition-colors hover:bg-[#f8f8fa] outline-none focus-visible:ring-2 focus-visible:ring-[#5b5bd6]/40`}
               >
                 <div className="flex items-center gap-2">
                   <span className="text-[13px] font-semibold text-[#1c2024] tabular">v{v.number}</span>

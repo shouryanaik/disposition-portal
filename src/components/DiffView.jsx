@@ -1,230 +1,162 @@
-import { useMemo, useState } from 'react';
-import { computeDiff } from '../data/dispositions';
+import { useMemo } from 'react';
+import { computeRowDiff, getLinkedFields, SINGLE_SELECT_TYPES } from '../data/dispositions';
 
-const FIELD_LABELS = { ticketType: 'Type', reason: 'Reason', subReason: 'Sub Reason', cat: 'Category', desc: 'Description' };
-const FIELDS = ['ticketType', 'reason', 'subReason', 'cat', 'desc'];
+const CAT_STYLES = {
+  IER: 'text-[#18794e] bg-[#ddf3e4]',
+  DER: 'text-[#ad7700] bg-[#fff0c0]',
+  NER: 'text-[#cd2b31] bg-[#ffe5e5]',
+};
 
-export default function DiffView({ baseVersion, targetVersion }) {
-  const [viewMode, setViewMode] = useState('summary');
-  const { pairs, stats } = useMemo(
-    () => computeDiff(baseVersion.rows, targetVersion.rows),
-    [baseVersion, targetVersion]
-  );
+function CatChip({ value }) {
+  if (!value) return <span className="text-[#d0d0d5]">&mdash;</span>;
+  const cls = CAT_STYLES[value] || 'bg-[#f0f0f3] text-[#8b8d98]';
+  return <span className={`cat-chip ${cls}`}>{value}</span>;
+}
 
+function StatBadge({ color, borderColor, count, label }) {
   return (
-    <div className="flex-1 flex flex-col fade-in overflow-hidden">
-      <div className="flex items-center justify-between px-5 py-2 bg-[#f9f9fb] border-b border-[#e8e8ec] shrink-0">
-        <div className="flex gap-2 text-[11px] text-[#8b8d98] items-center">
-          <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-[3px] bg-[#ddf3e4] inline-block border border-[#b4dfc4]" /> +{stats.added}</span>
-          <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-[3px] bg-[#ffe5e5] inline-block border border-[#f9c6c6]" /> -{stats.removed}</span>
-          <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-[3px] bg-[#fff0c0] inline-block border border-[#e5d590]" /> ~{stats.modified}</span>
-          <span className="text-[#d0d0d5]">|</span>
-          <span className="tabular">{stats.unchanged} unchanged</span>
-          <span className="text-[#d0d0d5]">·</span>
-          <span className="text-[#8b8d98]">v{baseVersion.number} → v{targetVersion.number}</span>
-        </div>
-        <div className="flex bg-[#e8e8ec] rounded-md p-0.5 gap-0.5">
-          <button
-            onClick={() => setViewMode('summary')}
-            className={`px-2.5 py-1 text-[11px] font-medium rounded transition-colors ${viewMode === 'summary' ? 'bg-white text-[#1c2024] shadow-sm' : 'text-[#8b8d98] hover:text-[#60646c]'}`}
-          >Summary</button>
-          <button
-            onClick={() => setViewMode('table')}
-            className={`px-2.5 py-1 text-[11px] font-medium rounded transition-colors ${viewMode === 'table' ? 'bg-white text-[#1c2024] shadow-sm' : 'text-[#8b8d98] hover:text-[#60646c]'}`}
-          >Table</button>
-        </div>
-      </div>
-
-      {viewMode === 'summary'
-        ? <SummaryView pairs={pairs} stats={stats} />
-        : <TableView pairs={pairs} />
-      }
-    </div>
+    <span className="flex items-center gap-1">
+      <span className={`w-2.5 h-2.5 rounded-[3px] ${color} inline-block border ${borderColor}`} />
+      {label ? `${count} ${label}` : count}
+    </span>
   );
 }
 
-function SummaryView({ pairs, stats }) {
-  const added = pairs.filter(p => p.diff === 'added');
-  const removed = pairs.filter(p => p.diff === 'removed');
-  const modified = pairs.filter(p => p.diff === 'modified');
+export default function DiffView({ baseVersion, targetVersion, groupConfig }) {
+  const linked = useMemo(() => {
+    const fields = targetVersion?.fields || baseVersion?.fields || [];
+    return getLinkedFields(fields).filter(f => SINGLE_SELECT_TYPES.includes(f.type));
+  }, [baseVersion, targetVersion]);
 
-  const hasChanges = added.length + removed.length + modified.length > 0;
+  const linkedUids = useMemo(() => linked.map(f => f.uid), [linked]);
+  const metadataKeys = useMemo(() => (groupConfig?.metadataFields || []).map(f => f.key), [groupConfig]);
+
+  const diff = useMemo(
+    () => computeRowDiff(
+      baseVersion?.rows || [],
+      targetVersion?.rows || [],
+      linkedUids,
+      metadataKeys,
+    ),
+    [baseVersion, targetVersion, linkedUids, metadataKeys],
+  );
+
+  if (!baseVersion || !targetVersion) {
+    return <div className="flex-1 flex items-center justify-center text-[13px] text-[#8b8d98]">Select two versions to compare.</div>;
+  }
+
+  const { pairs, stats } = diff;
+  const changed = pairs.filter(p => p.diff !== 'unchanged');
 
   return (
-    <div className="flex-1 overflow-auto bg-white">
-      {!hasChanges ? (
-        <div className="py-16 text-center">
+    <div className="flex-1 flex flex-col fade-in overflow-hidden">
+      {/* Header */}
+      <div className="flex items-center justify-between px-5 py-2 bg-[#f9f9fb] border-b border-[#e8e8ec] shrink-0">
+        <div className="flex gap-4 text-[11px] text-[#8b8d98] items-center">
+          <span>v{baseVersion.number} → v{targetVersion.number}</span>
+          <span className="text-[#d0d0d5]">|</span>
+          <StatBadge color="bg-[#ddf3e4]" borderColor="border-[#b4dfc4]" count={stats.added} label="added" />
+          <StatBadge color="bg-[#ffe5e5]" borderColor="border-[#f9c6c6]" count={stats.removed} label="removed" />
+          <StatBadge color="bg-[#fff0c0]" borderColor="border-[#e5d590]" count={stats.modified} label="modified" />
+          <span className="tabular">{stats.unchanged} unchanged</span>
+        </div>
+      </div>
+
+      {/* Table diff */}
+      {changed.length === 0 ? (
+        <div className="flex-1 overflow-auto bg-white py-16 text-center">
           <div className="text-[13px] text-[#60646c] font-medium">No differences</div>
-          <div className="text-[12px] text-[#8b8d98] mt-0.5">These versions are identical</div>
+          <div className="text-[12px] text-[#8b8d98] mt-0.5">These versions have identical disposition paths</div>
         </div>
       ) : (
-        <div className="px-5 py-4 space-y-5 max-w-3xl">
-          {added.length > 0 && (
-            <section>
-              <div className="flex items-center gap-2 mb-2">
-                <span className="text-[12px] font-semibold text-[#18794e]">Added</span>
-                <span className="text-[10px] font-semibold text-[#18794e] bg-[#ddf3e4] px-1.5 py-px rounded tabular">{added.length}</span>
-              </div>
-              <div className="space-y-1">
-                {added.map((p, i) => {
-                  const row = p.right;
-                  return (
-                    <div key={i} className="flex items-start gap-2 pl-3 py-1.5 border-l-2 border-[#30a46c] bg-[#f7fdf9] rounded-r-md">
-                      <div className="min-w-0">
-                        <div className="text-[12px] text-[#1c2024]">
-                          <span className="text-[#8b8d98]">{row.ticketType}</span>
-                          <span className="text-[#d0d0d5] mx-1">›</span>
-                          <span className="font-medium">{row.reason || '—'}</span>
-                          <span className="text-[#d0d0d5] mx-1">›</span>
-                          <span>{row.subReason || '—'}</span>
-                        </div>
-                        {row.cat && <span className="text-[11px] text-[#8b8d98] mt-0.5">Category: {row.cat}</span>}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-          )}
+        <div className="flex-1 overflow-auto bg-white">
+          <table className="disposition-table" style={{ width: '100%', tableLayout: 'fixed' }}>
+            <colgroup>
+              <col style={{ width: 44 }} />
+              {linked.map(f => <col key={f.uid} style={{ width: 180 }} />)}
+              {(groupConfig?.metadataFields || []).map(f => (
+                <col key={f.key} style={{ width: f.type === 'select' ? 100 : 220 }} />
+              ))}
+            </colgroup>
+            <thead>
+              <tr>
+                <th />
+                {linked.map(f => <th key={f.uid}>{f.label}</th>)}
+                {(groupConfig?.metadataFields || []).map(f => (
+                  <th key={f.key}>{f.label}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {changed.map((pair, idx) => {
+                const row = pair.right || pair.left;
+                const rowCls = pair.diff === 'added' ? 'diff-row-added' : pair.diff === 'removed' ? 'diff-row-removed' : 'diff-row-modified';
+                const icon = pair.diff === 'added' ? '+' : pair.diff === 'removed' ? '−' : '~';
+                const iconColor = pair.diff === 'added' ? 'text-[#18794e]' : pair.diff === 'removed' ? 'text-[#cd2b31]' : 'text-[#ad7700]';
 
-          {removed.length > 0 && (
-            <section>
-              <div className="flex items-center gap-2 mb-2">
-                <span className="text-[12px] font-semibold text-[#cd2b31]">Removed</span>
-                <span className="text-[10px] font-semibold text-[#cd2b31] bg-[#ffe5e5] px-1.5 py-px rounded tabular">{removed.length}</span>
-              </div>
-              <div className="space-y-1">
-                {removed.map((p, i) => {
-                  const row = p.left;
-                  return (
-                    <div key={i} className="flex items-start gap-2 pl-3 py-1.5 border-l-2 border-[#e5484d] bg-[#fff8f8] rounded-r-md">
-                      <div className="min-w-0 line-through text-[#8b8d98]">
-                        <div className="text-[12px]">
-                          <span>{row.ticketType}</span>
-                          <span className="text-[#d0d0d5] mx-1">›</span>
-                          <span>{row.reason || '—'}</span>
-                          <span className="text-[#d0d0d5] mx-1">›</span>
-                          <span>{row.subReason || '—'}</span>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-          )}
-
-          {modified.length > 0 && (
-            <section>
-              <div className="flex items-center gap-2 mb-2">
-                <span className="text-[12px] font-semibold text-[#ad7700]">Modified</span>
-                <span className="text-[10px] font-semibold text-[#ad7700] bg-[#fff0c0] px-1.5 py-px rounded tabular">{modified.length}</span>
-              </div>
-              <div className="space-y-1.5">
-                {modified.map((p, i) => {
-                  const row = p.right;
-                  const base = p.left;
-                  return (
-                    <div key={i} className="pl-3 py-2 border-l-2 border-[#e5a000] bg-[#fffdf5] rounded-r-md">
-                      <div className="text-[12px] text-[#1c2024]">
-                        <span className="text-[#8b8d98]">{row.ticketType}</span>
-                        <span className="text-[#d0d0d5] mx-1">›</span>
-                        <span className="font-medium">{row.reason || '—'}</span>
-                        <span className="text-[#d0d0d5] mx-1">›</span>
-                        <span>{row.subReason || '—'}</span>
-                      </div>
-                      <div className="mt-1.5 space-y-0.5">
-                        {FIELDS.filter(f => p.changes[f]).map(f => (
-                          <div key={f} className="text-[11px] flex items-baseline gap-1.5 pl-1">
-                            <span className="text-[#8b8d98] shrink-0">{FIELD_LABELS[f]}:</span>
-                            <span className="text-[#cd2b31] line-through">{base[f] || '—'}</span>
-                            <span className="text-[#8b8d98]">→</span>
-                            <span className="text-[#18794e] font-medium">{row[f] || '—'}</span>
+                return (
+                  <tr key={pair.right?.uid || pair.left?.uid || idx} className={rowCls}>
+                    <td>
+                      <div className={`cell-pad justify-center font-mono font-bold text-[12px] ${iconColor}`}>{icon}</div>
+                    </td>
+                    {linked.map(f => {
+                      const val = row.cells[f.uid] || '';
+                      const isChanged = pair.changes[f.uid];
+                      return (
+                        <td key={f.uid}>
+                          <div className={`cell-pad truncate ${isChanged ? 'diff-field-changed' : ''}`} title={val}>
+                            {val || <span className="text-[#d0d0d5]">&mdash;</span>}
+                            {isChanged && pair.left && pair.diff === 'modified' && (
+                              <span className="text-[10px] text-[#8b8d98] ml-1 line-through">
+                                {pair.left.cells[f.uid] || ''}
+                              </span>
+                            )}
                           </div>
-                        ))}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-          )}
-
+                        </td>
+                      );
+                    })}
+                    {(groupConfig?.metadataFields || []).map(mf => {
+                      const val = row.metadata?.[mf.key] || '';
+                      const isChanged = pair.changes['meta_' + mf.key];
+                      return (
+                        <td key={mf.key}>
+                          <div className={`cell-pad ${isChanged ? 'diff-field-changed' : ''}`}>
+                            {mf.type === 'select' ? (
+                              <>
+                                <CatChip value={val} />
+                                {isChanged && pair.left && pair.diff === 'modified' && (
+                                  <span className="ml-1.5 text-[10px]">
+                                    <span className="text-[#8b8d98]">←</span>
+                                    <CatChip value={pair.left.metadata?.[mf.key] || ''} />
+                                  </span>
+                                )}
+                              </>
+                            ) : (
+                              <>
+                                <span className="truncate">{val || <span className="text-[#d0d0d5]">&mdash;</span>}</span>
+                                {isChanged && pair.left && pair.diff === 'modified' && (
+                                  <span className="text-[10px] text-[#8b8d98] ml-1 line-through">
+                                    {pair.left.metadata?.[mf.key] || ''}
+                                  </span>
+                                )}
+                              </>
+                            )}
+                          </div>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
           {stats.unchanged > 0 && (
-            <div className="text-[11px] text-[#8b8d98] pt-1">
+            <div className="text-[11px] text-[#8b8d98] px-5 py-3">
               {stats.unchanged} unchanged row{stats.unchanged !== 1 ? 's' : ''} not shown
             </div>
           )}
         </div>
       )}
-    </div>
-  );
-}
-
-function TableView({ pairs }) {
-  const headers = ['', 'Type', 'Reason', 'Sub Reason', 'Cat', 'Description'];
-
-  return (
-    <div className="flex-1 overflow-auto bg-white">
-      <table className="disposition-table w-full">
-        <thead>
-          <tr>{headers.map(h => <th key={h}>{h}</th>)}</tr>
-        </thead>
-        <tbody>
-          {pairs.map((p, i) => {
-            const row = p.right || p.left;
-            const base = p.left;
-            const isDiff = p.diff !== 'unchanged';
-
-            if (p.diff === 'removed') {
-              return (
-                <tr key={i} className="diff-row-removed">
-                  <td className="!w-1 !min-w-1 !max-w-1 !p-0"><div className="w-[3px] h-full bg-[#e5484d] absolute left-0 top-0 bottom-0" /></td>
-                  {FIELDS.map(f => (
-                    <td key={f}><div className="cell-pad truncate">{base[f] || '—'}</div></td>
-                  ))}
-                </tr>
-              );
-            }
-
-            if (p.diff === 'added') {
-              return (
-                <tr key={i} className="diff-row-added">
-                  <td className="!w-1 !min-w-1 !max-w-1 !p-0"><div className="w-[3px] h-full bg-[#30a46c] absolute left-0 top-0 bottom-0" /></td>
-                  {FIELDS.map(f => (
-                    <td key={f}><div className="cell-pad truncate">{row[f] || '—'}</div></td>
-                  ))}
-                </tr>
-              );
-            }
-
-            return (
-              <tr key={i} className={p.diff === 'modified' ? 'diff-row-modified' : ''}>
-                <td className="!w-1 !min-w-1 !max-w-1 !p-0">
-                  {p.diff === 'modified' && <div className="w-[3px] h-full bg-[#e5a000] absolute left-0 top-0 bottom-0" />}
-                </td>
-                {FIELDS.map(f => {
-                  const changed = p.changes[f];
-                  return (
-                    <td key={f}>
-                      {changed ? (
-                        <div className="cell-pad">
-                          <div>
-                            <div className="text-[10px] text-[#cd2b31] line-through leading-tight">{base[f] || '—'}</div>
-                            <div className="text-[12px] text-[#18794e] font-medium leading-tight">{row[f] || '—'}</div>
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="cell-pad truncate">{row[f] || '—'}</div>
-                      )}
-                    </td>
-                  );
-                })}
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
     </div>
   );
 }
